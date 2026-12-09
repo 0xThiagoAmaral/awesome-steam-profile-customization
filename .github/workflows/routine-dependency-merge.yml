@@ -1,0 +1,116 @@
+name: Routine dependency merge
+on:
+  workflow_run:
+    workflows: ["Catalog checks"]
+    types: [completed]
+  schedule:
+    - cron: '30 3 * * *'
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: "Merge eligible PRs (false = dry run)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: read
+  checks: read
+  statuses: read
+
+concurrency:
+  group: routine-dependency-merge
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # No PR checkout, artifact downloads, external actions or PR code execution.
+      - name: Evaluate and squash merge eligible Dependabot PRs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPLY: ${{ github.event_name != 'workflow_dispatch' || inputs.apply }}
+        run: |
+          node --input-type=module <<'NODE'
+          const file=".github/workflows/catalog.yml";
+          const routineBranch=/^dependabot\/github_actions\/routine-checkout-[a-f0-9]+$/;
+          const securityText=/\b(?:CVE-\d{4}-\d+|GHSA-[a-z0-9-]+|security\s+(?:update|advisory|fix|vulnerability)|vulnerabilit(?:y|ies))\b/i;
+          const pinLine=/^([ \t]*- uses: actions\/checkout@)([a-f0-9]{40})( # v)([1-9]\d*\.\d+\.\d+)$/;
+          function classifyPatch(files) {
+            if (files.length !== 1 || files[0].filename !== file || files[0].status !== "modified" || files[0].additions !== 1 || files[0].deletions !== 1) return null;
+            const lines=(files[0].patch || "").split("\n");
+            const removed=lines.filter(l=>l.startsWith("-"));
+            const added=lines.filter(l=>l.startsWith("+"));
+            if (removed.length!==1 || added.length!==1) return null;
+            const a=pinLine.exec(removed[0].slice(1)), b=pinLine.exec(added[0].slice(1));
+            if (!a || !b || a[1]!==b[1] || a[3]!==b[3] || a[2]===b[2]) return null;
+            const old=a[4].split(".").map(Number), next=b[4].split(".").map(Number);
+            if (old[0]!==next[0] || !(next[1]>old[1] || (next[1]===old[1] && next[2]>old[2]))) return null;
+            return {oldVersion:a[4],oldSha:a[2],version:b[4],sha:b[2]};
+          }
+          async function evaluate(pr,get,repository) {
+            const root=`/repos/${repository}`;
+            if (pr.state!=="open" || pr.draft || pr.user?.login!=="dependabot[bot]" || pr.user?.id!==49699333 || pr.base?.ref!=="main" || pr.head?.repo?.full_name!==repository || !routineBranch.test(pr.head?.ref || "")) return "outside routine version-update group";
+            if (securityText.test(`${pr.title || ""}\n${pr.body || ""}`) || (pr.labels || []).some(l=>/security|vulnerab|manual|hold|do.not.merge/i.test(l.name))) return "security or manual-review marker";
+            if (pr.mergeable!==true || pr.mergeable_state!=="clean") return "mergeability not confirmed clean";
+            if (pr.changed_files!==1 || pr.commits!==1 || !/^[a-f0-9]{40}$/.test(pr.head.sha)) return "unexpected commit or file count";
+            const sha=pr.head.sha, id=pr.number;
+            const files=await get(`${root}/pulls/${id}/files?per_page=100`);
+            const change=classifyPatch(files);
+            if (!change) return "not a single patch/minor SHA-pinned checkout update";
+            const commits=await get(`${root}/pulls/${id}/commits?per_page=100`);
+            if (commits.length!==1 || commits[0].sha!==sha || commits[0].author?.login!=="dependabot[bot]" || commits[0].commit?.verification?.verified!==true || securityText.test(commits[0].commit?.message || "")) return "commit provenance or security review required";
+            for (const [version,pin] of [[change.oldVersion,change.oldSha],[change.version,change.sha]]) {
+              const tag=await get(`/repos/actions/checkout/git/ref/tags/v${version}`);
+              if (tag.object?.type!=="commit" || tag.object?.sha!==pin) return "official tag does not match pinned SHA";
+            }
+            const main=await get(`${root}/branches/main`);
+            if (main.commit?.sha!==pr.base.sha) return "base changed; retry after revalidation";
+            const comparison=await get(`${root}/compare/${main.commit.sha}...${sha}`);
+            if (comparison.behind_by!==0 || comparison.ahead_by!==1) return "PR is not based on current main";
+            const runs=await get(`${root}/actions/workflows/catalog.yml/runs?event=pull_request&head_sha=${sha}&per_page=100`);
+            const latest=(runs.workflow_runs || []).filter(r=>r.head_sha===sha && r.event==="pull_request" && r.path===file).sort((a,b)=>b.run_number-a.run_number || b.run_attempt-a.run_attempt)[0];
+            if (!latest || latest.status!=="completed" || latest.conclusion!=="success") return "Catalog checks not successful on exact head";
+            const checks=await get(`${root}/commits/${sha}/check-runs?filter=latest&per_page=100`);
+            if (checks.total_count!==checks.check_runs?.length || !checks.check_runs?.some(c=>c.name==="validate" && c.app?.slug==="github-actions" && c.head_sha===sha) || checks.check_runs.some(c=>c.head_sha!==sha || c.status!=="completed" || c.conclusion!=="success")) return "checks incomplete or unsuccessful";
+            const status=await get(`${root}/commits/${sha}/status`);
+            if (status.total_count>0 && status.state!=="success") return "commit statuses not successful";
+            return "eligible";
+          }
+          const repository=process.env.GITHUB_REPOSITORY;
+           const root="/repos/"+repository;
+           const api=process.env.GITHUB_API_URL;
+           const dryRun=process.env.APPLY!=="true";
+           async function request(path,body) {
+             const response=await fetch(api+path,{method:body===undefined?"GET":"PUT",headers:{"Authorization":"Bearer "+process.env.GH_TOKEN,"Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28","Content-Type":"application/json"},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(30000)});
+             if(!response.ok) throw Error("GitHub API returned "+response.status);
+             return response.json();
+           }
+           const get=path=>request(path);
+           const pulls=await get(root+"/pulls?state=open&base=main&per_page=100");
+           let errors=0;
+           for(const candidate of pulls) {
+             if(candidate.user?.login!=="dependabot[bot]") continue;
+             const number=candidate.number;
+             try {
+               const pr=await get(root+"/pulls/"+number);
+               const reason=await evaluate(pr,get,repository);
+               console.log("PR #"+number+": "+reason);
+               if(reason!=="eligible" || dryRun) continue;
+               const current=await get(root+"/branches/main");
+               if(current.commit?.sha!==pr.base.sha) {console.log("PR #"+number+": base moved; skipped");continue;}
+               const result=await request(root+"/pulls/"+number+"/merge",{merge_method:"squash",sha:pr.head.sha});
+               if(result.merged!==true) throw Error("merge was not confirmed");
+               console.log("Merged PR #"+number+" as "+result.sha);
+             } catch(error) {
+               console.error("PR #"+number+": "+error.message);
+               errors++;
+             }
+           }
+           console.log("Mode: "+(dryRun?"dry run":"apply")+". Open PRs inspected: "+pulls.length);
+           if(errors) process.exitCode=1;
+          NODE
