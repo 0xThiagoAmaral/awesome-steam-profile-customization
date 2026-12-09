@@ -1,6 +1,6 @@
 ## Summary
 
-Describe the proposed change and its value.
+What changed, and why?
 
 ## Evidence
 
@@ -13,7 +13,7 @@ Describe the proposed change and its value.
 ## Checklist
 
 - [ ] In scope and not a duplicate.
-- [ ] Original, objective description.
+- [ ] Original description in plain English.
 - [ ] Links and category checked.
-- [ ] Uncertainty disclosed; no unverified security claims.
+- [ ] Limitations stated; no unsupported security claims.
 - [ ] AI assistance disclosed if applicable.
