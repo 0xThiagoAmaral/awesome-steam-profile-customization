@@ -1,0 +1,17 @@
+name: Report an outdated resource
+description: Report a broken link, incompatibility, or changed functionality.
+title: "Review: "
+body:
+  - type: input
+    id: resource
+    attributes:
+      label: Resource URL or name
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: What changed?
+      description: Include reproducible evidence, dates, and source links. Do not include credentials.
+    validations:
+      required: true

@@ -1,0 +1,38 @@
+name: Suggest a resource
+description: Propose a tool, asset, guide or community for review.
+title: "Resource: "
+body:
+  - type: input
+    id: url
+    attributes:
+      label: Canonical URL
+      placeholder: https://example.com/
+    validations:
+      required: true
+  - type: input
+    id: category
+    attributes:
+      label: Suggested category
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Use case and evidence
+      description: Explain what it does, why it is distinct, and how you verified it. Include source links and dates.
+    validations:
+      required: true
+  - type: textarea
+    id: limitations
+    attributes:
+      label: Limitations and permissions
+      description: Pricing, login, extension permissions, compatibility or uncertainty.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I checked for duplicates and used the canonical URL.
+          required: true
+        - label: This resource concerns public Steam profile customization.
+          required: true
