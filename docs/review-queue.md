@@ -1,6 +1,6 @@
-# Review Queue
+# Review queue
 
-Candidates from the initial research on 2026-12-09. These are not approved recommendations. An accessible store listing or repository does not establish safety or functionality.
+Candidates identified on 2026-12-09 are awaiting review. A working store or repository link does not establish safety or functionality.
 
 | Resource | Evidence | Remaining review |
 | --- | --- | --- |
@@ -14,4 +14,4 @@ Candidates from the initial research on 2026-12-09. These are not approved recom
 
 ## Initial edition
 
-The directory is based on public research, not hands-on verification. Human maintainers should review entries and record material evidence in pull requests. New discoveries belong in an evidence-backed issue or pull request, not automatic additions to the published directory.
+The initial directory has not undergone hands-on testing. Maintainers should record evidence in pull requests. Submit new discoveries with supporting evidence in an issue or pull request; do not publish them automatically.
